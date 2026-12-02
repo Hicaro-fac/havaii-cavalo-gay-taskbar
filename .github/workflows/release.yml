@@ -1,0 +1,48 @@
+name: Release Windows Executable
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build optimized Windows executable
+        run: cargo build --release
+
+      - name: Prepare release artifact
+        shell: pwsh
+        run: |
+          Copy-Item "target\release\havaii_cavalo_gay_taskbar.exe" "Havaii Cavalo Gay Taskbar.exe" -Force
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Havaii Cavalo Gay Taskbar ${{ github.ref_name }}"
+          body: |
+            ## Primeira versão (${{ github.ref_name }})
+
+            Monitor nativo de bateria na barra de tarefas do Windows 10/11 para:
+            - **Mouse:** Attack Shark R5 Ultra (USB-C e 2.4GHz — 0–100% + carregamento)
+            - **Teclado:** Redragon Azure K652GG-RGB-PRO (Bluetooth `BT 5.0KB` / `BT 3.0KB` — 0–100% via BLE GATT; detecção USB/2.4G)
+            - **Headset:** Redragon H510-PRO / Zeus Pro (Bluetooth — 0–100%; detecção USB/2.4G)
+            - **Controle:** Flydigi Direwolf 4 (Bluetooth, XInput/SpaceStation, DInput e Native)
+
+            ### Como usar
+            1. Baixe **`Havaii Cavalo Gay Taskbar.exe`** nos arquivos abaixo.
+            2. Execute o `.exe` — na primeira execução ele cria o `config.json` e configura a inicialização automática com o Windows.
+            3. Clique esquerdo para abrir o painel detalhado; clique direito para opções (modo barra/bandeja, posição, auto-start e diagnóstico).
+          files: |
+            Havaii Cavalo Gay Taskbar.exe

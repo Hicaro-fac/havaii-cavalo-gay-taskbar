@@ -1,0 +1,11 @@
+# Build artifacts & compiled binaries
+/target/
+*.exe
+*.pdb
+
+# Generated icon (rebuilt automatically by build.rs)
+/assets/
+
+# User local runtime config & diagnostic dumps
+config.json
+diagnostico_bateria.txt
