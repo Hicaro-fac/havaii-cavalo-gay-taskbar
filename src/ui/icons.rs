@@ -84,7 +84,7 @@ pub fn state_colors(state: &PeripheralState, dark_theme: bool) -> (u32, u32, u32
     }
 }
 
-/// Draws crisp vector icon for each of the 4 peripherals inside `(x, y, s, s)`.
+/// Draws crisp vector icon for each peripheral category inside `(x, y, s, s)`.
 pub fn draw_peripheral_icon(
     surf: &Surface,
     kind: PeripheralKind,
@@ -96,28 +96,30 @@ pub fn draw_peripheral_icon(
     let sw = (s * 0.105).max(1.3);
     match kind {
         PeripheralKind::Mouse => {
-            // Sleek vertical gaming mouse silhouette
             let mx = x + s * 0.21;
             let mw = s * 0.58;
             let my = y + s * 0.08;
             let mh = s * 0.84;
             surf.stroke_rounded_rect(mx, my, mw, mh, mw * 0.48, sw, color);
-            // Button divider & scroll wheel
             let cx = x + s * 0.50;
-            surf.draw_line(mx + sw * 0.6, my + mh * 0.40, mx + mw - sw * 0.6, my + mh * 0.40, sw * 0.78, color);
+            surf.draw_line(
+                mx + sw * 0.6,
+                my + mh * 0.40,
+                mx + mw - sw * 0.6,
+                my + mh * 0.40,
+                sw * 0.78,
+                color,
+            );
             surf.draw_line(cx, my + sw * 0.5, cx, my + mh * 0.40, sw * 0.78, color);
-            // Scroll wheel pill
             let wr = (s * 0.075).max(1.1);
             surf.fill_rounded_rect(cx - wr, my + mh * 0.15, wr * 2.0, mh * 0.18, wr, color);
         }
         PeripheralKind::Keyboard => {
-            // Compact mechanical keyboard outline with keycaps + spacebar
             let kx = x + s * 0.04;
             let kw = s * 0.92;
             let ky = y + s * 0.22;
             let kh = s * 0.58;
             surf.stroke_rounded_rect(kx, ky, kw, kh, s * 0.12, sw, color);
-            // Top key row (4 mini keys)
             let key_w = s * 0.11;
             let key_h = s * 0.095;
             let row1_y = ky + kh * 0.22;
@@ -127,24 +129,26 @@ pub fn draw_peripheral_icon(
                 surf.fill_rounded_rect(gx, row1_y, key_w, key_h, 0.8, color);
                 surf.fill_rounded_rect(gx, row2_y, key_w, key_h, 0.8, color);
             }
-            // Spacebar
-            surf.fill_rounded_rect(kx + kw * 0.24, ky + kh * 0.70, kw * 0.52, key_h * 0.95, 0.8, color);
+            surf.fill_rounded_rect(
+                kx + kw * 0.24,
+                ky + kh * 0.70,
+                kw * 0.52,
+                key_h * 0.95,
+                0.8,
+                color,
+            );
         }
         PeripheralKind::Headset => {
-            // Gaming headset headband arc + left/right earcups + mic boom
             let ax = x + s * 0.15;
             let ay = y + s * 0.12;
             let aw = s * 0.70;
             let ah = s * 0.66;
             surf.draw_arc(ax, ay, aw, ah, 185.0, 170.0, sw * 1.05, color);
-            // Left earcup
             let ew = s * 0.18;
             let eh = s * 0.34;
             let ey = y + s * 0.44;
             surf.fill_rounded_rect(x + s * 0.08, ey, ew, eh, ew * 0.45, color);
-            // Right earcup
             surf.fill_rounded_rect(x + s * 0.74, ey, ew, eh, ew * 0.45, color);
-            // Small mic boom curving toward mouth
             surf.draw_arc(
                 x + s * 0.18,
                 y + s * 0.56,
@@ -159,19 +163,16 @@ pub fn draw_peripheral_icon(
             surf.fill_ellipse(x + s * 0.36, y + s * 0.84, mic_r * 2.0, mic_r * 1.7, color);
         }
         PeripheralKind::Controller => {
-            // Ergonomic gamepad controller with D-pad & action buttons
             let gx = x + s * 0.06;
             let gy = y + s * 0.22;
             let gw = s * 0.88;
             let gh = s * 0.56;
             surf.stroke_rounded_rect(gx, gy, gw, gh, gh * 0.44, sw, color);
-            // D-pad cross on left
             let dcx = gx + gw * 0.27;
             let dcy = gy + gh * 0.50;
             let arm = s * 0.10;
             surf.draw_line(dcx - arm, dcy, dcx + arm, dcy, sw * 0.9, color);
             surf.draw_line(dcx, dcy - arm, dcx, dcy + arm, sw * 0.9, color);
-            // Action buttons on right
             let br = (s * 0.065).max(1.1);
             let bx = gx + gw * 0.72;
             surf.fill_ellipse(bx - br * 2.1, dcy - br * 0.2, br * 1.8, br * 1.8, color);
@@ -180,16 +181,15 @@ pub fn draw_peripheral_icon(
     }
 }
 
-/// Measures and renders the horizontal taskbar widget:
-/// `[mouse_icon] 99%  [kb_icon] 85%  [headset_icon] 70%  [ctrl_icon] 100%`
+/// Measures and renders the horizontal taskbar widget for any number of dynamic peripherals.
 pub struct BarLayout {
     pub width: i32,
     pub height: i32,
-    pub item_rects: Vec<(usize, i32, i32)>, // (state_idx, x_start, x_end)
+    pub item_rects: Vec<(usize, i32, i32)>,
 }
 
 pub fn render_taskbar_bar(
-    states: &[PeripheralState; 4],
+    states: &[PeripheralState],
     show_disconnected: bool,
     dark_theme: bool,
     dpi: u32,
@@ -197,13 +197,13 @@ pub fn render_taskbar_bar(
     hover_idx: Option<usize>,
 ) -> Option<(Surface, BarLayout)> {
     let scale = (dpi as f32 / 96.0).max(1.0);
-    let visible: Vec<usize> = (0..4)
+    let visible: Vec<usize> = (0..states.len())
         .filter(|&i| show_disconnected || states[i].connected)
+        .take(8) // keep taskbar tidy if someone plugs in 8+ devices
         .collect();
 
-    // Always show at least all 4 if everything would otherwise be hidden
-    let indices: Vec<usize> = if visible.is_empty() {
-        vec![0, 1, 2, 3]
+    let indices: Vec<usize> = if visible.is_empty() && !states.is_empty() {
+        (0..states.len().min(6)).collect()
     } else {
         visible
     };
@@ -215,7 +215,65 @@ pub fn render_taskbar_bar(
     let item_gap = (4.0 * scale).round();
     let outer_pad = (4.0 * scale).round();
 
-    // Scratch surface for accurate text measurement
+    let height = bar_height.max((28.0 * scale) as i32);
+
+    // Empty state (no wireless peripherals detected yet): sleek compact battery badge
+    if indices.is_empty() {
+        let width = (62.0 * scale).ceil() as i32;
+        let surf = Surface::new(width, height)?;
+        surf.clear(argb(0, 0, 0, 0));
+        let base_bg = if dark_theme {
+            argb(14, 255, 255, 255)
+        } else {
+            argb(14, 0, 0, 0)
+        };
+        surf.fill_rounded_rect(
+            1.0,
+            2.0,
+            (width - 2) as f32,
+            (height - 4) as f32,
+            6.0 * scale,
+            base_bg,
+        );
+        let dim = if dark_theme {
+            argb(175, 210, 218, 230)
+        } else {
+            argb(175, 55, 65, 81)
+        };
+        let bx = 9.0 * scale;
+        let by = (height as f32 - 10.0 * scale) * 0.5;
+        surf.stroke_rounded_rect(bx, by, 16.0 * scale, 10.0 * scale, 2.5 * scale, 1.4 * scale, dim);
+        surf.fill_rounded_rect(
+            bx + 16.5 * scale,
+            by + 2.8 * scale,
+            2.2 * scale,
+            4.4 * scale,
+            1.0,
+            dim,
+        );
+        surf.draw_text(
+            "--",
+            bx + 22.0 * scale,
+            0.0,
+            28.0 * scale,
+            height as f32,
+            "Segoe UI Semibold",
+            font_size,
+            false,
+            dim,
+            HAlign::Left,
+            VAlign::Center,
+        );
+        return Some((
+            surf,
+            BarLayout {
+                width,
+                height,
+                item_rects: vec![(0, 0, width)],
+            },
+        ));
+    }
+
     let measure_surf = Surface::new(64, 32)?;
     let mut item_widths: Vec<(usize, f32, String)> = Vec::with_capacity(indices.len());
     let mut total_w = outer_pad * 2.0;
@@ -234,12 +292,9 @@ pub fn render_taskbar_bar(
     }
 
     let width = total_w.ceil() as i32;
-    let height = bar_height.max((28.0 * scale) as i32);
     let surf = Surface::new(width, height)?;
-    // Fully transparent background so Windows 11 Mica/Acrylic taskbar shows through cleanly!
     surf.clear(argb(0, 0, 0, 0));
 
-    // Very subtle frosted capsule so it looks native on Win11 taskbar (alpha=1 prevents hit-test holes)
     let base_bg = if dark_theme {
         argb(14, 255, 255, 255)
     } else {
@@ -264,7 +319,6 @@ pub fn render_taskbar_bar(
         let x1 = cur_x + w;
         item_rects.push((idx, x0 as i32, x1 as i32));
 
-        // Subtle Win11 taskbar button hover highlight
         if hover_idx == Some(idx) {
             let hover_bg = if dark_theme {
                 argb(28, 255, 255, 255)
@@ -283,11 +337,9 @@ pub fn render_taskbar_bar(
 
         let (icon_clr, text_clr, accent_clr) = state_colors(st, dark_theme);
 
-        // Icon slightly left of percentage
         let iy = cy - icon_size * 0.5 - 1.5 * scale;
         draw_peripheral_icon(&surf, st.kind, x0 + pad_x, iy, icon_size, icon_clr);
 
-        // Percentage text right next to the icon
         let tx = x0 + pad_x + icon_size + inner_gap - 1.0 * scale;
         let tw = w - pad_x * 2.0 - icon_size - inner_gap + 4.0 * scale;
         surf.draw_text(
@@ -304,7 +356,6 @@ pub fn render_taskbar_bar(
             VAlign::Center,
         );
 
-        // Sleek 2px battery progress underline indicator neatly inside the pill
         let bar_y = height as f32 - 6.0 * scale;
         let bar_h = (2.0 * scale).max(1.8);
         let bar_x = x0 + pad_x;
@@ -322,7 +373,6 @@ pub fn render_taskbar_bar(
             surf.fill_rounded_rect(bar_x, bar_y, bar_max_w, bar_h, bar_h * 0.5, accent_clr);
         }
 
-        // Ultra-subtle divider between items
         if pos + 1 < indices.len() {
             let div_x = x1 + item_gap * 0.5;
             let div_clr = if dark_theme {
@@ -353,8 +403,7 @@ pub fn render_taskbar_bar(
     ))
 }
 
-/// Renders a crisp 32x32 (or HiDPI) individual System Tray icon for one peripheral:
-/// Top half: small vector peripheral icon | Bottom half: bold percentage text.
+/// Renders a crisp 32x32 (or HiDPI) individual System Tray icon for one peripheral.
 pub fn render_single_tray_icon(
     state: &PeripheralState,
     dark_theme: bool,
@@ -367,11 +416,9 @@ pub fn render_single_tray_icon(
     let (icon_clr, text_clr, _) = state_colors(state, dark_theme);
     let sf = s as f32;
 
-    // Top-centered peripheral icon
     let icon_sz = sf * 0.52;
     draw_peripheral_icon(&surf, state.kind, (sf - icon_sz) * 0.5, sf * 0.02, icon_sz, icon_clr);
 
-    // Bottom crisp percentage text
     let txt = state.tray_micro_text();
     let font_sz = if txt.len() >= 3 { sf * 0.40 } else { sf * 0.44 };
     surf.draw_text(
@@ -393,7 +440,7 @@ pub fn render_single_tray_icon(
 
 /// Renders the master System Tray icon (clean battery badge tinted by lowest connected peripheral).
 pub fn render_master_tray_icon(
-    states: &[PeripheralState; 4],
+    states: &[PeripheralState],
     dark_theme: bool,
     size_px: i32,
 ) -> Option<HICON> {
@@ -420,17 +467,23 @@ pub fn render_master_tray_icon(
         None => argb(255, 56, 189, 248),
     };
 
-    // Rounded badge battery icon
     let bx = sf * 0.08;
     let by = sf * 0.24;
     let bw = sf * 0.74;
     let bh = sf * 0.52;
     let sw = (sf * 0.08).max(2.0);
     surf.stroke_rounded_rect(bx, by, bw, bh, sf * 0.12, sw, outline);
-    // Terminal nub
-    surf.fill_rounded_rect(bx + bw + sw * 0.3, by + bh * 0.28, sf * 0.10, bh * 0.44, sf * 0.04, outline);
-    // Inner charge fill
-    let frac = min_pct.map(|p| (p as f32 / 100.0).clamp(0.12, 1.0)).unwrap_or(0.65);
+    surf.fill_rounded_rect(
+        bx + bw + sw * 0.3,
+        by + bh * 0.28,
+        sf * 0.10,
+        bh * 0.44,
+        sf * 0.04,
+        outline,
+    );
+    let frac = min_pct
+        .map(|p| (p as f32 / 100.0).clamp(0.12, 1.0))
+        .unwrap_or(0.65);
     let pad = sw * 1.1;
     let inner_w = ((bw - pad * 2.0) * frac).max(sf * 0.10);
     surf.fill_rounded_rect(bx + pad, by + pad, inner_w, bh - pad * 2.0, sf * 0.05, fill_clr);
@@ -446,8 +499,9 @@ mod tests {
     #[test]
     fn render_visual_preview_bar() {
         let _g = GdiPlusGuard::start();
-        let states = [
+        let states = vec![
             PeripheralState {
+                id: "mouse:1".into(),
                 kind: PeripheralKind::Mouse,
                 model_name: "Attack Shark R5 Ultra".into(),
                 connected: true,
@@ -457,6 +511,7 @@ mod tests {
                 detail: "2.4GHz Wireless — 96%".into(),
             },
             PeripheralState {
+                id: "kb:1".into(),
                 kind: PeripheralKind::Keyboard,
                 model_name: "Redragon Azure K652GG-RGB-PRO".into(),
                 connected: true,
@@ -466,6 +521,7 @@ mod tests {
                 detail: "Bluetooth — 82%".into(),
             },
             PeripheralState {
+                id: "hs:1".into(),
                 kind: PeripheralKind::Headset,
                 model_name: "Redragon H510-PRO".into(),
                 connected: true,
@@ -475,6 +531,7 @@ mod tests {
                 detail: "Bluetooth — 24%".into(),
             },
             PeripheralState {
+                id: "ctrl:1".into(),
                 kind: PeripheralKind::Controller,
                 model_name: "Flydigi Direwolf 4".into(),
                 connected: true,
@@ -485,11 +542,15 @@ mod tests {
             },
         ];
 
-        // Render at 150% DPI (144) so details are crystal clear in preview
         let (surf, layout) =
             render_taskbar_bar(&states, true, true, 144, 54, Some(0)).expect("render bar");
         assert_eq!(layout.item_rects.len(), 4);
         assert!(layout.width > 200);
+
+        // Also test empty state rendering cleanly
+        let (_empty_surf, empty_layout) =
+            render_taskbar_bar(&[], true, true, 144, 54, None).expect("render empty bar");
+        assert!(empty_layout.width > 40);
 
         if let Ok(out_dir) = std::env::var("HCG_PREVIEW_DIR") {
             let p = std::path::Path::new(&out_dir).join("taskbar_preview_dark.bmp");

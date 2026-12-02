@@ -1,4 +1,4 @@
-name: Release Windows Executable
+name: Release Windows Executables
 
 on:
   push:
@@ -19,30 +19,41 @@ jobs:
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build optimized Windows executable
-        run: cargo build --release
+      - name: Build main application (release)
+        run: cargo build --release --bin havaii_cavalo_gay_taskbar
 
-      - name: Prepare release artifact
+      - name: Build standalone Windows installer (embeds release app + creator layout)
+        run: cargo build --release --bin havaii_cavalo_gay_installer
+
+      - name: Prepare release artifacts
         shell: pwsh
         run: |
           Copy-Item "target\release\havaii_cavalo_gay_taskbar.exe" "Havaii Cavalo Gay Taskbar.exe" -Force
+          Copy-Item "target\release\havaii_cavalo_gay_installer.exe" "Havaii Cavalo Gay Taskbar Setup.exe" -Force
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: "Havaii Cavalo Gay Taskbar ${{ github.ref_name }}"
           body: |
-            ## Primeira versão (${{ github.ref_name }})
+            ## Havaii Cavalo Gay Taskbar (${{ github.ref_name }} — Universal)
 
-            Monitor nativo de bateria na barra de tarefas do Windows 10/11 para:
-            - **Mouse:** Attack Shark R5 Ultra (USB-C e 2.4GHz — 0–100% + carregamento)
-            - **Teclado:** Redragon Azure K652GG-RGB-PRO (Bluetooth `BT 5.0KB` / `BT 3.0KB` — 0–100% via BLE GATT; detecção USB/2.4G)
-            - **Headset:** Redragon H510-PRO / Zeus Pro (Bluetooth — 0–100%; detecção USB/2.4G)
-            - **Controle:** Flydigi Direwolf 4 (Bluetooth, XInput/SpaceStation, DInput e Native)
+            Monitor nativo e ultraleve de bateria na barra de tarefas do Windows 10/11 com suporte a **+500 modelos de periféricos sem fio** (Mouse, Teclado, Headset e Controle) via **2.4GHz HID, USB, Bluetooth Classic (HFP), BLE GATT (`0x180F`/`0x2A19`), USB-IF HID Battery Strength e XInput**.
 
-            ### Como usar
-            1. Baixe **`Havaii Cavalo Gay Taskbar.exe`** nos arquivos abaixo.
-            2. Execute o `.exe` — na primeira execução ele cria o `config.json` e configura a inicialização automática com o Windows.
-            3. Clique esquerdo para abrir o painel detalhado; clique direito para opções (modo barra/bandeja, posição, auto-start e diagnóstico).
+            ### Marcas e famílias suportadas
+            - **Logitech** (HID++ 1.0/2.0, Unifying, Bolt e Lightspeed multi-dispositivo; headsets G533, G535, G633, G733, G735, G933, G935, G PRO, G PRO X 2, G325, Astro A30, Astro A50 Gen 4/5)
+            - **Razer** (79 mouses e teclados + Barracuda X 2021/2022/Chroma, BlackShark V2/V3/V3 X, Kraken V4, Nari)
+            - **SteelSeries** (Arctis 1/7/7+/9/Nova 3P/5/7/Nova Pro/Omni/Elite/GameBuds, Apex Pro Wireless, Aerox/Prime/Rival)
+            - **HyperX** (Cloud Alpha/Alpha 2/Flight/Flight S/Core/II/II Core/III/III S/Stinger 2, Pulsefire Haste 2/Dart)
+            - **Corsair** (Void/Void v2/HS80/Virtuoso/Slipstream/K65 PLUS/SABRE v3 PRO/NIGHTSWORD v2)
+            - **ASUS ROG & TUF** (19+ mouses, ROG OMNI, Claymore II, Azoth, Strix Scope, Falchion, Strix Go 2.4, Delta II, Pelta, Cetra SpeedNova, TUF H3)
+            - **Attack Shark, LAMZU, Glorious, WLmouse, VXE, ATK, MCHOSE, VGN, Pulsar, Redragon, AULA, AJAZZ, Keychron, NuPhy, Lofree, Akko, Wobkey, CHERRY, Rapoo, Darmoshark, Delux, Ninjutso, VAXEE, Waizowl, Cooler Master, MSI, NZXT, G-Wolves, Endgame Gear, Alienware, Bloody, ELECOM**
+            - **Controles e Áudio:** PlayStation DualSense / Edge / DualShock 4, Nintendo Switch Pro / Joy-Con, Xbox / XInput, Flydigi (Direwolf 1–4, Vader, Apex), 8BitDo, GameSir, Steam, NVIDIA SHIELD, Amazon Luna, Sony PULSE 3D / INZONE Buds / H5 / H9 II, Audeze Maxwell, Skullcandy PLYR, JBL Quantum, Jabra, Poly Voyager, EPOS, FIFINE HT6, HECATE G5 Max
+            - **Bluetooth Universal:** Qualquer fone, headset, teclado, mouse ou controle Bluetooth Classic (HFP) ou BLE GATT no Windows!
+
+            ### Como instalar
+            - **Recomendado (Instalador):** Baixe e execute **`Havaii Cavalo Gay Taskbar Setup.exe`** — instala automaticamente em `%LOCALAPPDATA%\Havaii Cavalo Gay Taskbar`, cria atalhos no Menu Iniciar/Área de Trabalho, registra desinstalador no Windows e configura a inicialização automática.
+            - **Portátil:** Baixe **`Havaii Cavalo Gay Taskbar.exe`** e execute direto de qualquer pasta.
           files: |
+            Havaii Cavalo Gay Taskbar Setup.exe
             Havaii Cavalo Gay Taskbar.exe

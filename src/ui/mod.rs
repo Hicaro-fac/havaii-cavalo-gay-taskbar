@@ -33,7 +33,7 @@ use crate::config::{
     APP_NAME, AppConfig, DisplayMode, is_autostart_enabled, set_autostart, to_wide,
 };
 use crate::devices::{
-    PeripheralKind, PeripheralState, build_diagnostic_report, poll_all_peripherals,
+    PeripheralState, build_diagnostic_report, poll_all_peripherals,
 };
 use crate::ui::gdiplus::GdiPlusGuard;
 use crate::ui::icons::{BarLayout, render_taskbar_bar};
@@ -66,7 +66,7 @@ const CMD_OPEN_FOLDER: u32 = 1041;
 const CMD_EXIT: u32 = 1099;
 
 struct SharedPollResult {
-    states: Mutex<[PeripheralState; 4]>,
+    states: Mutex<Vec<PeripheralState>>,
     cfg: Mutex<AppConfig>,
 }
 
@@ -75,7 +75,7 @@ struct AppState {
     popup_hwnd: HWND,
     tray: TrayManager,
     cfg: AppConfig,
-    states: [PeripheralState; 4],
+    states: Vec<PeripheralState>,
     shared: Arc<SharedPollResult>,
     poll_tx: Sender<()>,
     dark_theme: bool,
@@ -101,12 +101,7 @@ pub fn run_app(mut cfg: AppConfig) {
         let _ = cfg.save();
     }
 
-    let initial_states = [
-        PeripheralState::disconnected(PeripheralKind::Mouse, "Attack Shark R5 Ultra"),
-        PeripheralState::disconnected(PeripheralKind::Keyboard, "Redragon Azure K652GG-RGB-PRO"),
-        PeripheralState::disconnected(PeripheralKind::Headset, "Redragon H510-PRO (Zeus Pro)"),
-        PeripheralState::disconnected(PeripheralKind::Controller, "Flydigi Direwolf 4"),
-    ];
+    let initial_states: Vec<PeripheralState> = Vec::new();
 
     let dark_theme = is_windows_taskbar_dark();
 
@@ -208,7 +203,7 @@ fn spawn_polling_thread(
 ) {
     thread::spawn(move || {
         let mut last_poll = Instant::now() - Duration::from_secs(3600);
-        let mut prev_states: Option<[PeripheralState; 4]> = None;
+        let mut prev_states: Option<Vec<PeripheralState>> = None;
 
         loop {
             let interval = {
@@ -227,7 +222,7 @@ fn spawn_polling_thread(
             }
 
             let cfg_snap = { shared.cfg.lock().unwrap().clone() };
-            let next_states = poll_all_peripherals(&cfg_snap, prev_states.as_ref());
+            let next_states = poll_all_peripherals(&cfg_snap, prev_states.as_deref());
             last_poll = Instant::now();
             prev_states = Some(next_states.clone());
 
@@ -400,12 +395,12 @@ impl AppState {
             );
             add(
                 CMD_MODE_TRAY,
-                "Exibição: 4 Ícones na Bandeja (System Tray)",
+                "Exibição: Ícones Individuais na Bandeja (System Tray)",
                 self.cfg.display_mode == DisplayMode::TrayIcons,
             );
             add(
                 CMD_MODE_BOTH,
-                "Exibição: Barra + 4 Ícones na Bandeja",
+                "Exibição: Barra + Ícones Individuais na Bandeja",
                 self.cfg.display_mode == DisplayMode::Both,
             );
             sep();

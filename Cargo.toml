@@ -1,12 +1,16 @@
 [package]
 name = "havaii_cavalo_gay_taskbar"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
-description = "Monitor de bateria na barra de tarefas para Attack Shark R5 Ultra, Redragon Azure K652GG-RGB-PRO, H510-PRO e Flydigi Direwolf 4"
+description = "Monitor universal de bateria na barra de tarefas do Windows para mouses, teclados, headsets e controles sem fio (500+ modelos HID + Bluetooth + XInput)"
 
 [[bin]]
 name = "havaii_cavalo_gay_taskbar"
 path = "src/main.rs"
+
+[[bin]]
+name = "havaii_cavalo_gay_installer"
+path = "src/installer_main.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -22,6 +26,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Devices_Properties",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",

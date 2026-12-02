@@ -61,6 +61,7 @@ pub struct BluetoothBatteryDevice {
     pub instance_id: String,
     pub battery_percent: u8,
     pub is_bluetooth: bool,
+    pub inferred_kind: crate::devices::PeripheralKind,
 }
 
 #[derive(Debug, Clone)]
@@ -532,21 +533,25 @@ pub fn scan_pnp_snapshot() -> PnpSnapshot {
                 .get(&cid)
                 .map(|v| v.join(" | "))
                 .unwrap_or(inst_id);
+            let inferred_kind = infer_bt_peripheral_kind(&best_name, &all_ids);
             let entry = seen_containers.entry(cid).or_insert(BluetoothBatteryDevice {
                 name: best_name,
                 instance_id: all_ids,
                 battery_percent: pct,
                 is_bluetooth: is_bt,
+                inferred_kind,
             });
             if entry.battery_percent == 0 && pct > 0 {
                 entry.battery_percent = pct;
             }
         } else {
+            let inferred_kind = infer_bt_peripheral_kind(&node_name, &inst_id);
             ungrouped.push(BluetoothBatteryDevice {
                 name: node_name,
                 instance_id: inst_id,
                 battery_percent: pct,
                 is_bluetooth: is_bt,
+                inferred_kind,
             });
         }
     }
@@ -560,6 +565,152 @@ pub fn scan_pnp_snapshot() -> PnpSnapshot {
     }
 }
 
+/// Automatically classifies ANY Bluetooth device reporting battery on Windows
+/// into Mouse, Keyboard, Headset, or Controller using PnP instance signatures & name heuristics.
+pub fn infer_bt_peripheral_kind(name: &str, all_ids: &str) -> crate::devices::PeripheralKind {
+    use crate::devices::PeripheralKind;
+    let l = name.to_ascii_lowercase();
+    let ids = all_ids.to_ascii_lowercase();
+
+    // 1. Explicit controller / gamepad signals
+    if ids.contains("00001124") && (l.contains("xbox") || l.contains("controller") || l.contains("gamepad") || l.contains("wireless controller") || l.contains("pro controller") || l.contains("joy-con") || l.contains("8bitdo") || l.contains("direwolf") || l.contains("flydigi") || l.contains("dualsense") || l.contains("dualshock"))
+        || l.contains("xbox")
+        || l.contains("controller")
+        || l.contains("gamepad")
+        || l.contains("dualsense")
+        || l.contains("dualshock")
+        || l.contains("joy-con")
+        || l.contains("direwolf")
+        || l.contains("flydigi")
+        || l.contains("8bitdo")
+        || l.contains("gamesir")
+        || l.contains("gulikit")
+        || ids.contains("vid&0002045e_pid&02e0")
+        || ids.contains("vid&0002045e_pid&0b13")
+        || ids.contains("vid&0002054c_pid&0ce6")
+        || ids.contains("vid&0002054c_pid&09cc")
+    {
+        return PeripheralKind::Controller;
+    }
+
+    // 2. Explicit audio / headset signals (HFP 0x111E, A2DP 0x110B, AVRCP 0x110E, Hands-Free)
+    if ids.contains("bthhfenum")
+        || ids.contains("0000111e")
+        || ids.contains("0000110b")
+        || ids.contains("0000110e")
+        || l.contains("headset")
+        || l.contains("headphone")
+        || l.contains("buds")
+        || l.contains("airpod")
+        || l.contains("earbud")
+        || l.contains("fone")
+        || l.contains("audio")
+        || l.contains("h510")
+        || l.contains("zeus")
+        || l.contains("arctis")
+        || l.contains("cloud ")
+        || l.contains("barracuda")
+        || l.contains("blackshark")
+        || l.contains("kraken")
+        || l.contains("virtuoso")
+        || l.contains("jbl")
+        || l.contains("wh-1000")
+        || l.contains("wf-1000")
+        || l.contains("qcy")
+        || l.contains("haylou")
+        || l.contains("redmi buds")
+        || l.contains("galaxy buds")
+        || l.contains("baseus")
+        || l.contains("anker")
+        || l.contains("g435")
+        || l.contains("g735")
+        || l.contains("inzone")
+        || l.contains("pulse")
+        || l.contains("edifier")
+        || l.contains("soundcore")
+        || l.contains("bose")
+        || l.contains("jabra")
+        || l.contains("sennheiser")
+        || l.contains("epos")
+        || l.contains("astro")
+        || l.contains("maxwell")
+        || l.contains("beats")
+        || l.contains("marshall")
+        || l.contains("kuba")
+        || l.contains("havit")
+        || l.contains("fifine")
+    {
+        return PeripheralKind::Headset;
+    }
+
+    // 3. Keyboard signals
+    if l.contains("keyboard")
+        || l.contains("teclado")
+        || l.contains("kb")
+        || l.contains("k652")
+        || l.contains("azure")
+        || l.contains("keychron")
+        || l.contains("mx keys")
+        || l.contains("g915")
+        || l.contains("aula")
+        || l.contains("ajazz")
+        || l.contains("nuphy")
+        || l.contains("lofree")
+        || l.contains("akko")
+        || l.contains("epomaker")
+        || l.contains("blackwidow")
+        || l.contains("deathstalker")
+        || l.contains("royal kludge")
+        || l.contains("rk61")
+        || l.contains("rk68")
+        || l.contains("rk84")
+        || l.contains("rk98")
+        || l.contains("anne pro")
+        || l.contains("magic keyboard")
+        || ids.contains("vid&02000e_pid&3412")
+    {
+        return PeripheralKind::Keyboard;
+    }
+
+    // 4. Mouse signals (default fallback for HID mice)
+    if l.contains("mouse")
+        || l.contains("mx master")
+        || l.contains("mx anywhere")
+        || l.contains("mx vertical")
+        || l.contains("mx ergo")
+        || l.contains("superlight")
+        || l.contains("viper")
+        || l.contains("deathadder")
+        || l.contains("basilisk")
+        || l.contains("orochi")
+        || l.contains("attack shark")
+        || l.contains("r5 ultra")
+        || l.contains("lamzu")
+        || l.contains("pulsar")
+        || l.contains("vxe")
+        || l.contains("darmoshark")
+        || l.contains("rapoo")
+        || l.contains("aerox")
+        || l.contains("rival")
+        || l.contains("trackball")
+        || l.contains("trackpad")
+        || l.contains("magic mouse")
+        || l.contains("pebble")
+        || l.contains("lift")
+        || l.contains("g305")
+        || l.contains("g502")
+        || l.contains("g604")
+        || l.contains("m720")
+        || l.contains("m650")
+    {
+        return PeripheralKind::Mouse;
+    }
+
+    // Fallback: if it's BLE HID (0x1812) without audio profiles, default to Mouse
+    PeripheralKind::Mouse
+}
+
+#[allow(dead_code)]
 pub fn find_bt_battery_by_keywords<'a>(
     snapshot: &'a PnpSnapshot,
     keywords: &[String],

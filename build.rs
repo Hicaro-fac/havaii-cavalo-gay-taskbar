@@ -5,6 +5,19 @@ use std::path::Path;
 fn main() {
     println!("cargo:rerun-if-changed=app.manifest");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=assets/creator.jpg");
+    println!("cargo:rerun-if-changed=target/release/havaii_cavalo_gay_taskbar.exe");
+
+    // Stage the compiled main app binary into OUT_DIR for embedding inside the standalone installer.
+    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set");
+    let embedded_dst = Path::new(&out_dir).join("embedded_app.exe");
+    let release_app = Path::new("target/release/havaii_cavalo_gay_taskbar.exe");
+    if release_app.exists() {
+        std::fs::copy(release_app, &embedded_dst).expect("copy release app for installer embedding");
+    } else if !embedded_dst.exists() {
+        // Placeholder so `cargo check` / `cargo test` work before the first release build
+        std::fs::write(&embedded_dst, &[]).expect("create placeholder embedded_app.exe");
+    }
 
     let ico_path = Path::new("assets/app.ico");
     if let Some(parent) = ico_path.parent() {
@@ -16,7 +29,7 @@ fn main() {
     res.set_icon("assets/app.ico");
     res.set_manifest_file("app.manifest");
     res.set("ProductName", "Havaii Cavalo Gay Taskbar");
-    res.set("FileDescription", "Havaii Cavalo Gay Taskbar - Monitor de Bateria de Perifericos");
+    res.set("FileDescription", "Havaii Cavalo Gay Taskbar - Monitor Universal de Bateria de Perifericos");
     res.set("LegalCopyright", "Havaii Cavalo Gay Taskbar");
     res.compile().expect("Failed to compile Windows resources");
 }

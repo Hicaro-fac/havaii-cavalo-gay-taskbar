@@ -1,10 +1,7 @@
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute};
-use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, PAINTSTRUCT,
-    StretchDIBits,
-};
+use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -28,15 +25,29 @@ const POPUP_CLASS: &str = "HCGTaskbarFlyoutClass";
 
 pub struct PopupData {
     pub main_hwnd: HWND,
-    pub states: [PeripheralState; 4],
+    pub states: Vec<PeripheralState>,
     pub dark_theme: bool,
     pub dpi: u32,
-    pub hover_btn: Option<u8>, // 1 = Atualizar, 2 = Diagnóstico
+    pub hover_btn: Option<u8>,
     pub btn1_rect: RECT,
     pub btn2_rect: RECT,
 }
 
-pub fn create_popup_window(main_hwnd: HWND, states: [PeripheralState; 4], dark: bool) -> HWND {
+fn compute_popup_size(count: usize, scale: f32) -> (i32, i32) {
+    let visible = count.min(8);
+    let w = (408.0 * scale).round() as i32;
+    let card_h = if visible > 5 { 56.0 } else { 68.0 };
+    let card_gap = 7.0;
+    let body_h = if visible == 0 {
+        104.0
+    } else {
+        visible as f32 * card_h + (visible.saturating_sub(1) as f32) * card_gap
+    };
+    let total_h = (44.0 + body_h + 50.0) * scale;
+    (w, total_h.round() as i32)
+}
+
+pub fn create_popup_window(main_hwnd: HWND, states: Vec<PeripheralState>, dark: bool) -> HWND {
     unsafe {
         let hinst = GetModuleHandleW(null());
         let cls = to_wide(POPUP_CLASS);
@@ -61,7 +72,7 @@ pub fn create_popup_window(main_hwnd: HWND, states: [PeripheralState; 4], dark: 
             WS_POPUP,
             0,
             0,
-            340,
+            400,
             340,
             null_mut(),
             null_mut(),
@@ -69,7 +80,6 @@ pub fn create_popup_window(main_hwnd: HWND, states: [PeripheralState; 4], dark: 
             null(),
         );
 
-        // Windows 11 native rounded corners (DWMWCP_ROUND = 2)
         let corner_pref: u32 = 2;
         DwmSetWindowAttribute(
             hwnd,
@@ -87,24 +97,17 @@ pub fn create_popup_window(main_hwnd: HWND, states: [PeripheralState; 4], dark: 
             btn1_rect: std::mem::zeroed(),
             btn2_rect: std::mem::zeroed(),
         });
-        SetWindowLongPtrW(hwnd, -21 /* GWLP_USERDATA */, Box::into_raw(data) as isize);
+        SetWindowLongPtrW(hwnd, -21, Box::into_raw(data) as isize);
         hwnd
     }
 }
 
-pub fn toggle_popup(popup_hwnd: HWND, states: &[PeripheralState; 4], dark_theme: bool) {
+fn position_popup(popup_hwnd: HWND, count: usize) {
     unsafe {
-        if IsWindowVisible(popup_hwnd) != 0 {
-            ShowWindow(popup_hwnd, SW_HIDE);
-            return;
-        }
-        update_popup_data(popup_hwnd, states, dark_theme);
-
         let geom = query_taskbar_geometry();
         let dpi = geom.map(|g| g.dpi).unwrap_or(96);
         let scale = (dpi as f32 / 96.0).max(1.0);
-        let w = (392.0 * scale).round() as i32;
-        let h = (388.0 * scale).round() as i32;
+        let (w, h) = compute_popup_size(count, scale);
 
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
         let screen_h = GetSystemMetrics(SM_CYSCREEN);
@@ -121,20 +124,34 @@ pub fn toggle_popup(popup_hwnd: HWND, states: &[PeripheralState; 4], dark_theme:
         if let Some(d) = get_popup_data(popup_hwnd) {
             d.dpi = dpi;
         }
-
         SetWindowPos(popup_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+    }
+}
+
+pub fn toggle_popup(popup_hwnd: HWND, states: &[PeripheralState], dark_theme: bool) {
+    unsafe {
+        if IsWindowVisible(popup_hwnd) != 0 {
+            ShowWindow(popup_hwnd, SW_HIDE);
+            return;
+        }
+        update_popup_data(popup_hwnd, states, dark_theme);
+        position_popup(popup_hwnd, states.len());
         ShowWindow(popup_hwnd, SW_SHOW);
         SetForegroundWindow(popup_hwnd);
         windows_sys::Win32::Graphics::Gdi::InvalidateRect(popup_hwnd, null(), 0);
     }
 }
 
-pub fn update_popup_data(popup_hwnd: HWND, states: &[PeripheralState; 4], dark_theme: bool) {
+pub fn update_popup_data(popup_hwnd: HWND, states: &[PeripheralState], dark_theme: bool) {
     unsafe {
         if let Some(d) = get_popup_data(popup_hwnd) {
-            d.states = states.clone();
+            let count_changed = d.states.len() != states.len();
+            d.states = states.to_vec();
             d.dark_theme = dark_theme;
             if IsWindowVisible(popup_hwnd) != 0 {
+                if count_changed {
+                    position_popup(popup_hwnd, states.len());
+                }
                 windows_sys::Win32::Graphics::Gdi::InvalidateRect(popup_hwnd, null(), 0);
             }
         }
@@ -142,7 +159,7 @@ pub fn update_popup_data(popup_hwnd: HWND, states: &[PeripheralState; 4], dark_t
 }
 
 unsafe fn get_popup_data<'a>(hwnd: HWND) -> Option<&'a mut PopupData> {
-    let ptr = unsafe { GetWindowLongPtrW(hwnd, -21 /* GWLP_USERDATA */) } as *mut PopupData;
+    let ptr = unsafe { GetWindowLongPtrW(hwnd, -21) } as *mut PopupData;
     if ptr.is_null() {
         None
     } else {
@@ -218,7 +235,6 @@ unsafe extern "system" fn popup_wnd_proc(
 
                 if let Some(d) = get_popup_data(hwnd) {
                     if let Some(surf) = render_popup_surface(d, w, h) {
-                        // Blit from surface's DIB to paint DC via BitBlt
                         windows_sys::Win32::Graphics::Gdi::BitBlt(
                             hdc,
                             0,
@@ -238,12 +254,6 @@ unsafe extern "system" fn popup_wnd_proc(
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
-}
-
-// Unused imports guard for clean builds
-#[allow(dead_code)]
-fn _unused_types(_: BITMAPINFO, _: BITMAPINFOHEADER) {
-    let _ = (BI_RGB, DIB_RGB_COLORS, StretchDIBits);
 }
 
 fn render_popup_surface(d: &mut PopupData, w: i32, h: i32) -> Option<Surface> {
@@ -281,103 +291,153 @@ fn render_popup_surface(d: &mut PopupData, w: i32, h: i32) -> Option<Surface> {
     surf.stroke_rounded_rect(0.5, 0.5, w as f32 - 1.0, h as f32 - 1.0, 8.0 * scale, 1.0, border);
 
     let pad = 14.0 * scale;
+    let card_w = w as f32 - pad * 2.0;
+
     // Header
     surf.draw_text(
         APP_NAME,
         pad,
         10.0 * scale,
-        w as f32 - pad * 2.0,
+        card_w - 70.0 * scale,
         24.0 * scale,
         "Segoe UI",
-        13.5 * scale,
+        13.0 * scale,
         true,
         title_clr,
         HAlign::Left,
         VAlign::Center,
     );
+    surf.draw_text(
+        "v2.0 Universal",
+        pad + card_w - 92.0 * scale,
+        11.0 * scale,
+        92.0 * scale,
+        22.0 * scale,
+        "Segoe UI",
+        9.0 * scale,
+        false,
+        sub_clr,
+        HAlign::Right,
+        VAlign::Center,
+    );
 
-    // 4 Peripheral Cards
     let mut cy = 42.0 * scale;
-    let card_h = 68.0 * scale;
-    let card_gap = 7.0 * scale;
-    let card_w = w as f32 - pad * 2.0;
+    let visible: Vec<&PeripheralState> = d.states.iter().take(8).collect();
 
-    for st in &d.states {
-        surf.fill_rounded_rect(pad, cy, card_w, card_h, 8.0 * scale, card_bg);
-        surf.stroke_rounded_rect(pad, cy, card_w, card_h, 8.0 * scale, 1.0, border);
-
-        let (icon_clr, text_clr, accent_clr) = state_colors(st, dark);
-
-        // Peripheral icon
-        let ico_sz = 25.0 * scale;
-        draw_peripheral_icon(&surf, st.kind, pad + 11.0 * scale, cy + 16.0 * scale, ico_sz, icon_clr);
-
-        // Model title
-        let tx = pad + 46.0 * scale;
+    if visible.is_empty() {
+        let empty_h = 98.0 * scale;
+        surf.fill_rounded_rect(pad, cy, card_w, empty_h, 8.0 * scale, card_bg);
+        surf.stroke_rounded_rect(pad, cy, card_w, empty_h, 8.0 * scale, 1.0, border);
         surf.draw_text(
-            &st.model_name,
-            tx,
-            cy + 8.0 * scale,
-            card_w - 118.0 * scale,
-            20.0 * scale,
+            "Nenhum periférico sem fio detectado",
+            pad + 14.0 * scale,
+            cy + 16.0 * scale,
+            card_w - 28.0 * scale,
+            22.0 * scale,
             "Segoe UI Semibold",
-            11.5 * scale,
+            11.0 * scale,
             false,
             title_clr,
-            HAlign::Left,
+            HAlign::Center,
             VAlign::Center,
         );
-
-        // Big percentage / status badge on right
-        let badge = st.badge_text();
         surf.draw_text(
-            &badge,
-            pad + card_w - 82.0 * scale,
-            cy + 8.0 * scale,
-            72.0 * scale,
-            22.0 * scale,
-            "Segoe UI",
-            13.0 * scale,
-            true,
-            text_clr,
-            HAlign::Right,
-            VAlign::Center,
-        );
-
-        // Detail subtitle (wraps cleanly if needed)
-        surf.draw_text(
-            &st.detail,
-            tx,
-            cy + 29.0 * scale,
-            card_w - 56.0 * scale,
-            22.0 * scale,
+            "Conecte seu mouse, teclado, headset ou controle via\nDongle 2.4GHz, USB ou Bluetooth e clique em Atualizar.",
+            pad + 14.0 * scale,
+            cy + 42.0 * scale,
+            card_w - 28.0 * scale,
+            40.0 * scale,
             "Segoe UI",
             9.3 * scale,
             false,
             sub_clr,
-            HAlign::Left,
+            HAlign::Center,
             VAlign::Center,
         );
+    } else {
+        let compact = visible.len() > 5;
+        let card_h = (if compact { 56.0 } else { 68.0 }) * scale;
+        let card_gap = 7.0 * scale;
 
-        // Battery bar at bottom of card
-        let bar_x = tx;
-        let bar_y = cy + card_h - 10.5 * scale;
-        let bar_w = card_w - 56.0 * scale;
-        let bar_h = 4.0 * scale;
-        let track = if dark {
-            argb(255, 55, 60, 72)
-        } else {
-            argb(255, 226, 230, 238)
-        };
-        surf.fill_rounded_rect(bar_x, bar_y, bar_w, bar_h, bar_h * 0.5, track);
-        if let Some(pct) = st.percentage {
-            let fw = (bar_w * (pct as f32 / 100.0)).max(bar_h);
-            surf.fill_rounded_rect(bar_x, bar_y, fw, bar_h, bar_h * 0.5, accent_clr);
-        } else if st.connected && st.charging {
-            surf.fill_rounded_rect(bar_x, bar_y, bar_w, bar_h, bar_h * 0.5, accent_clr);
+        for st in visible {
+            surf.fill_rounded_rect(pad, cy, card_w, card_h, 8.0 * scale, card_bg);
+            surf.stroke_rounded_rect(pad, cy, card_w, card_h, 8.0 * scale, 1.0, border);
+
+            let (icon_clr, text_clr, accent_clr) = state_colors(st, dark);
+
+            let ico_sz = (if compact { 22.0 } else { 25.0 }) * scale;
+            draw_peripheral_icon(
+                &surf,
+                st.kind,
+                pad + 11.0 * scale,
+                cy + (card_h - ico_sz) * 0.45,
+                ico_sz,
+                icon_clr,
+            );
+
+            let tx = pad + 44.0 * scale;
+            surf.draw_text(
+                &st.model_name,
+                tx,
+                cy + (if compact { 5.0 } else { 8.0 }) * scale,
+                card_w - 118.0 * scale,
+                20.0 * scale,
+                "Segoe UI Semibold",
+                (if compact { 10.8 } else { 11.5 }) * scale,
+                false,
+                title_clr,
+                HAlign::Left,
+                VAlign::Center,
+            );
+
+            let badge = st.badge_text();
+            surf.draw_text(
+                &badge,
+                pad + card_w - 82.0 * scale,
+                cy + (if compact { 5.0 } else { 8.0 }) * scale,
+                72.0 * scale,
+                22.0 * scale,
+                "Segoe UI",
+                (if compact { 12.0 } else { 13.0 }) * scale,
+                true,
+                text_clr,
+                HAlign::Right,
+                VAlign::Center,
+            );
+
+            surf.draw_text(
+                &st.detail,
+                tx,
+                cy + (if compact { 23.0 } else { 29.0 }) * scale,
+                card_w - 56.0 * scale,
+                20.0 * scale,
+                "Segoe UI",
+                (if compact { 8.8 } else { 9.3 }) * scale,
+                false,
+                sub_clr,
+                HAlign::Left,
+                VAlign::Center,
+            );
+
+            let bar_x = tx;
+            let bar_y = cy + card_h - (if compact { 8.5 } else { 10.5 }) * scale;
+            let bar_w = card_w - 56.0 * scale;
+            let bar_h = 3.8 * scale;
+            let track = if dark {
+                argb(255, 55, 60, 72)
+            } else {
+                argb(255, 226, 230, 238)
+            };
+            surf.fill_rounded_rect(bar_x, bar_y, bar_w, bar_h, bar_h * 0.5, track);
+            if let Some(pct) = st.percentage {
+                let fw = (bar_w * (pct as f32 / 100.0)).max(bar_h);
+                surf.fill_rounded_rect(bar_x, bar_y, fw, bar_h, bar_h * 0.5, accent_clr);
+            } else if st.connected && st.charging {
+                surf.fill_rounded_rect(bar_x, bar_y, bar_w, bar_h, bar_h * 0.5, accent_clr);
+            }
+
+            cy += card_h + card_gap;
         }
-
-        cy += card_h + card_gap;
     }
 
     // Footer action buttons
@@ -399,7 +459,6 @@ fn render_popup_surface(d: &mut PopupData, w: i32, h: i32) -> Option<Surface> {
         }
     };
 
-    // Button 1: Atualizar agora
     surf.fill_rounded_rect(pad, btn_y, btn_w, btn_h, 6.0 * scale, btn_bg(d.hover_btn == Some(1)));
     surf.stroke_rounded_rect(pad, btn_y, btn_w, btn_h, 6.0 * scale, 1.0, border);
     surf.draw_text(
@@ -422,7 +481,6 @@ fn render_popup_surface(d: &mut PopupData, w: i32, h: i32) -> Option<Surface> {
         bottom: (btn_y + btn_h) as i32,
     };
 
-    // Button 2: Diagnóstico
     let b2_x = pad + btn_w + 8.0 * scale;
     surf.fill_rounded_rect(b2_x, btn_y, btn_w, btn_h, 6.0 * scale, btn_bg(d.hover_btn == Some(2)));
     surf.stroke_rounded_rect(b2_x, btn_y, btn_w, btn_h, 6.0 * scale, 1.0, border);

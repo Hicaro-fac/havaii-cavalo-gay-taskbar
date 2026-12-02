@@ -3,8 +3,8 @@
 *.exe
 *.pdb
 
-# Generated icon (rebuilt automatically by build.rs)
-/assets/
+# Generated icon (rebuilt automatically by build.rs; creator.jpg is tracked)
+/assets/app.ico
 
 # User local runtime config & diagnostic dumps
 config.json
