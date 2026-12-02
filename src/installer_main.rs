@@ -23,21 +23,22 @@ use windows_sys::Win32::Graphics::GdiPlus::{
     GdipDrawImageRectRectI, GdipDrawLine, GdipDrawPath, GdipDrawString, GdipFillPath,
     GdipFillRectangle, GdipGetImageGraphicsContext, GdipGetImageHeight, GdipGetImageWidth,
     GdipGraphicsClear, GdipSetInterpolationMode, GdipSetPenEndCap, GdipSetPenStartCap,
-    GdipSetSmoothingMode, GdipSetStringFormatAlign, GdipSetStringFormatLineAlign,
-    GdipSetTextRenderingHint, GdiplusShutdown, GdiplusStartup, GdiplusStartupInput, GpBitmap,
-    GpBrush, GpFont, GpFontFamily, GpGraphics, GpImage, GpLineGradient, GpPath, GpPen,
-    GpSolidFill, GpStringFormat, InterpolationModeHighQualityBicubic, LineCapRound,
-    LinearGradientModeVertical, RectF, SmoothingModeAntiAlias, StringAlignmentCenter,
-    StringAlignmentNear, WrapModeTileFlipXY,
+    GdipSetSmoothingMode, GdipSetStringFormatAlign, GdipSetStringFormatFlags,
+    GdipSetStringFormatLineAlign, GdipSetStringFormatTrimming, GdipSetTextRenderingHint,
+    GdiplusShutdown, GdiplusStartup, GdiplusStartupInput, GpBitmap, GpBrush, GpFont,
+    GpFontFamily, GpGraphics, GpImage, GpLineGradient, GpPath, GpPen, GpSolidFill,
+    GpStringFormat, InterpolationModeHighQualityBicubic, LineCapRound, LinearGradientModeVertical,
+    RectF, SmoothingModeAntiAlias, StringAlignmentCenter, StringAlignmentNear,
+    StringFormatFlagsNoWrap, StringTrimmingEllipsisPath, WrapModeTileFlipXY,
 };
 use windows_sys::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoUninitialize,
+    CoTaskMemFree, CoUninitialize,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_SZ, RegCloseKey, RegCreateKeyExW,
-    RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
+    RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
@@ -57,7 +58,7 @@ use windows_sys::core::GUID;
 
 const APP_NAME: &str = "Havaii Cavalo Gay Taskbar";
 const APP_EXE_NAME: &str = "Havaii Cavalo Gay Taskbar.exe";
-const APP_VERSION: &str = "2.0.0";
+const APP_VERSION: &str = "2.0.1";
 const RUN_REG_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const UNINSTALL_REG_PATH: &str =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\HavaiiCavaloGayTaskbar";
@@ -73,6 +74,16 @@ static EMBEDDED_APP_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embed
 #[link(name = "shlwapi")]
 unsafe extern "system" {
     fn SHCreateMemStream(pinit: *const u8, cbinit: u32) -> *mut c_void;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn SHCreateItemFromParsingName(
+        pszpath: *const u16,
+        pbc: *mut c_void,
+        riid: *const GUID,
+        ppv: *mut *mut c_void,
+    ) -> i32;
 }
 
 #[link(name = "gdiplus")]
@@ -100,6 +111,65 @@ fn default_install_dir() -> PathBuf {
     base.join(APP_NAME)
 }
 
+/// Reads the previously registered InstallLocation from HKCU Uninstall registry, if present.
+fn read_installed_location() -> Option<PathBuf> {
+    unsafe {
+        let subkey = to_wide(UNINSTALL_REG_PATH);
+        let val_name = to_wide("InstallLocation");
+        let mut hkey = null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return None;
+        }
+        let mut typ = 0u32;
+        let mut size = 0u32;
+        let rc = RegQueryValueExW(
+            hkey,
+            val_name.as_ptr(),
+            null_mut(),
+            &mut typ,
+            null_mut(),
+            &mut size,
+        );
+        if rc != 0 || typ != REG_SZ || size < 4 {
+            RegCloseKey(hkey);
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        let rc2 = RegQueryValueExW(
+            hkey,
+            val_name.as_ptr(),
+            null_mut(),
+            &mut typ,
+            buf.as_mut_ptr(),
+            &mut size,
+        );
+        RegCloseKey(hkey);
+        if rc2 != 0 {
+            return None;
+        }
+        let u16s: Vec<u16> = buf
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let end = u16s.iter().position(|&c| c == 0).unwrap_or(u16s.len());
+        let s = String::from_utf16_lossy(&u16s[..end]).trim().to_string();
+        if s.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(s))
+        }
+    }
+}
+
+fn initial_install_dir() -> PathBuf {
+    if let Some(loc) = read_installed_location() {
+        if loc.join(APP_EXE_NAME).exists() {
+            return loc;
+        }
+    }
+    default_install_dir()
+}
+
 fn start_menu_lnk_path() -> Option<PathBuf> {
     let appdata = PathBuf::from(std::env::var_os("APPDATA")?);
     Some(
@@ -117,8 +187,167 @@ fn desktop_lnk_path() -> Option<PathBuf> {
     Some(profile.join("Desktop").join(format!("{}.lnk", APP_NAME)))
 }
 
-fn is_already_installed() -> bool {
-    default_install_dir().join(APP_EXE_NAME).exists()
+fn is_installed_at(dir: &Path) -> bool {
+    dir.join(APP_EXE_NAME).exists()
+}
+
+/// Normalizes a user-picked folder so loose app files are never dumped into a shared directory
+/// (like `D:\Programas` or `C:\Program Files`): appends `Havaii Cavalo Gay Taskbar` unless the
+/// chosen folder is already named accordingly or is completely empty.
+fn normalize_picked_install_dir(picked: PathBuf) -> PathBuf {
+    let already_named = picked
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case(APP_NAME))
+        .unwrap_or(false);
+    if already_named {
+        return picked;
+    }
+    let is_empty_dir = picked.is_dir()
+        && std::fs::read_dir(&picked)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false);
+    if is_empty_dir && picked.parent().is_some() {
+        // Dedicated empty folder created by the user — keep as-is!
+        return picked;
+    }
+    picked.join(APP_NAME)
+}
+
+/// Opens the modern native Windows Explorer folder picker (`IFileOpenDialog` + `FOS_PICKFOLDERS`).
+fn pick_install_folder(owner: HWND, current: &Path) -> Option<PathBuf> {
+    const CLSID_FILE_OPEN_DIALOG: GUID = GUID {
+        data1: 0xDC1C5A9C,
+        data2: 0xE88A,
+        data3: 0x4DDE,
+        data4: [0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7],
+    };
+    const IID_IFILE_OPEN_DIALOG: GUID = GUID {
+        data1: 0xD57C7288,
+        data2: 0xD4AD,
+        data3: 0x4768,
+        data4: [0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60],
+    };
+    const IID_ISHELL_ITEM: GUID = GUID {
+        data1: 0x43826D1E,
+        data2: 0xE718,
+        data3: 0x42EE,
+        data4: [0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE],
+    };
+    const FOS_PICKFOLDERS: u32 = 0x0000_0020;
+    const FOS_FORCEFILESYSTEM: u32 = 0x0000_0040;
+    const FOS_PATHMUSTEXIST: u32 = 0x0000_0800;
+    const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
+
+    unsafe {
+        let hr_init = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+        let need_uninit = hr_init >= 0;
+
+        let mut dlg_ptr: *mut c_void = null_mut();
+        let hr = CoCreateInstance(
+            &CLSID_FILE_OPEN_DIALOG,
+            null_mut(),
+            CLSCTX_INPROC_SERVER,
+            &IID_IFILE_OPEN_DIALOG,
+            &mut dlg_ptr,
+        );
+        if hr < 0 || dlg_ptr.is_null() {
+            if need_uninit {
+                CoUninitialize();
+            }
+            return None;
+        }
+
+        let vtbl = *(dlg_ptr as *const *const usize);
+        let release: unsafe extern "system" fn(*mut c_void) -> u32 =
+            std::mem::transmute(*vtbl.add(2));
+        let show: unsafe extern "system" fn(*mut c_void, HWND) -> i32 =
+            std::mem::transmute(*vtbl.add(3));
+        let set_options: unsafe extern "system" fn(*mut c_void, u32) -> i32 =
+            std::mem::transmute(*vtbl.add(9));
+        let get_options: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32 =
+            std::mem::transmute(*vtbl.add(10));
+        let set_folder: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32 =
+            std::mem::transmute(*vtbl.add(12));
+        let set_title: unsafe extern "system" fn(*mut c_void, *const u16) -> i32 =
+            std::mem::transmute(*vtbl.add(17));
+        let get_result: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
+            std::mem::transmute(*vtbl.add(20));
+
+        let mut opts = 0u32;
+        if get_options(dlg_ptr, &mut opts) >= 0 {
+            set_options(
+                dlg_ptr,
+                opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST,
+            );
+        }
+
+        let title_w = to_wide("Escolher pasta de instalação — Havaii Cavalo Gay Taskbar");
+        set_title(dlg_ptr, title_w.as_ptr());
+
+        // Start dialog at current folder (or its nearest existing parent)
+        let mut seed = current.to_path_buf();
+        while !seed.exists() {
+            match seed.parent() {
+                Some(p) => seed = p.to_path_buf(),
+                None => break,
+            }
+        }
+        if seed.exists() {
+            let seed_w = to_wide(&seed.to_string_lossy());
+            let mut item_ptr: *mut c_void = null_mut();
+            if SHCreateItemFromParsingName(
+                seed_w.as_ptr(),
+                null_mut(),
+                &IID_ISHELL_ITEM,
+                &mut item_ptr,
+            ) >= 0
+                && !item_ptr.is_null()
+            {
+                set_folder(dlg_ptr, item_ptr);
+                let item_vtbl = *(item_ptr as *const *const usize);
+                let item_rel: unsafe extern "system" fn(*mut c_void) -> u32 =
+                    std::mem::transmute(*item_vtbl.add(2));
+                item_rel(item_ptr);
+            }
+        }
+
+        let mut chosen: Option<PathBuf> = None;
+        if show(dlg_ptr, owner) >= 0 {
+            let mut res_item: *mut c_void = null_mut();
+            if get_result(dlg_ptr, &mut res_item) >= 0 && !res_item.is_null() {
+                let item_vtbl = *(res_item as *const *const usize);
+                let item_rel: unsafe extern "system" fn(*mut c_void) -> u32 =
+                    std::mem::transmute(*item_vtbl.add(2));
+                let get_name: unsafe extern "system" fn(
+                    *mut c_void,
+                    u32,
+                    *mut *mut u16,
+                ) -> i32 = std::mem::transmute(*item_vtbl.add(5));
+
+                let mut name_ptr: *mut u16 = null_mut();
+                if get_name(res_item, SIGDN_FILESYSPATH, &mut name_ptr) >= 0 && !name_ptr.is_null()
+                {
+                    let mut len = 0usize;
+                    while *name_ptr.add(len) != 0 {
+                        len += 1;
+                    }
+                    let path_str = String::from_utf16_lossy(std::slice::from_raw_parts(name_ptr, len));
+                    CoTaskMemFree(name_ptr as *const c_void);
+                    if !path_str.trim().is_empty() {
+                        chosen = Some(normalize_picked_install_dir(PathBuf::from(path_str)));
+                    }
+                }
+                item_rel(res_item);
+            }
+        }
+
+        release(dlg_ptr);
+        if need_uninit {
+            CoUninitialize();
+        }
+        chosen
+    }
 }
 
 // ============================================================================
@@ -510,6 +739,70 @@ impl Surface {
         }
     }
 
+    /// Draws a single-line filesystem path using GDI+ middle-ellipsis trimming (`C:\...\App`).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_path_text(
+        &self,
+        text: &str,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        font_name: &str,
+        size_px: f32,
+        color: u32,
+    ) {
+        let wide_text: Vec<u16> = text.encode_utf16().collect();
+        let wide_font = to_wide(font_name);
+        unsafe {
+            let mut family: *mut GpFontFamily = null_mut();
+            if GdipCreateFontFamilyFromName(wide_font.as_ptr(), null_mut(), &mut family) != 0
+                || family.is_null()
+            {
+                return;
+            }
+            let mut font: *mut GpFont = null_mut();
+            if GdipCreateFont(family, size_px, FontStyleRegular, UNIT_PIXEL, &mut font) != 0
+                || font.is_null()
+            {
+                GdipDeleteFontFamily(family);
+                return;
+            }
+            let mut fmt: *mut GpStringFormat = null_mut();
+            GdipCreateStringFormat(0, 0, &mut fmt);
+            if !fmt.is_null() {
+                GdipSetStringFormatAlign(fmt, StringAlignmentNear);
+                GdipSetStringFormatLineAlign(fmt, StringAlignmentCenter);
+                GdipSetStringFormatFlags(fmt, StringFormatFlagsNoWrap);
+                GdipSetStringFormatTrimming(fmt, StringTrimmingEllipsisPath);
+            }
+            let mut brush: *mut GpSolidFill = null_mut();
+            if GdipCreateSolidFill(color, &mut brush) == 0 && !brush.is_null() {
+                let rect = RectF {
+                    X: x,
+                    Y: y,
+                    Width: w,
+                    Height: h,
+                };
+                GdipDrawString(
+                    self.gp_graphics,
+                    wide_text.as_ptr(),
+                    wide_text.len() as i32,
+                    font,
+                    &rect,
+                    fmt,
+                    brush as *mut GpBrush,
+                );
+                GdipDeleteBrush(brush as *mut GpBrush);
+            }
+            if !fmt.is_null() {
+                GdipDeleteStringFormat(fmt);
+            }
+            GdipDeleteFont(font);
+            GdipDeleteFontFamily(family);
+        }
+    }
+
     #[cfg(test)]
     fn save_bmp(&self, path: &Path) {
         use std::io::Write;
@@ -796,6 +1089,7 @@ fn stop_running_app() {
 
 #[derive(Clone)]
 struct InstallOptions {
+    install_dir: PathBuf,
     autostart: bool,
     start_menu: bool,
     desktop: bool,
@@ -826,7 +1120,7 @@ fn run_install_worker(opts: InstallOptions, hwnd_raw: isize, tx: mpsc::Sender<Pr
     notify(ProgressMsg::Step(0.15, "Encerrando instâncias anteriores...".into()));
     stop_running_app();
 
-    let install_dir = default_install_dir();
+    let install_dir = opts.install_dir.clone();
     if let Err(e) = std::fs::create_dir_all(&install_dir) {
         notify(ProgressMsg::Error(format!("Erro ao criar pasta: {}", e)));
         return;
@@ -911,9 +1205,12 @@ fn run_install_worker(opts: InstallOptions, hwnd_raw: isize, tx: mpsc::Sender<Pr
     ));
 }
 
-fn perform_uninstall() -> Result<(), String> {
+fn perform_uninstall(target_dir: Option<&Path>) -> Result<(), String> {
     stop_running_app();
-    let install_dir = default_install_dir();
+    let install_dir = target_dir
+        .map(Path::to_path_buf)
+        .or_else(read_installed_location)
+        .unwrap_or_else(default_install_dir);
     let _ = configure_autostart_registry(&install_dir.join(APP_EXE_NAME), false);
 
     unsafe {
@@ -928,12 +1225,13 @@ fn perform_uninstall() -> Result<(), String> {
         let _ = std::fs::remove_file(lnk);
     }
 
+    // Remove only our own files so a user-chosen shared folder can never lose unrelated files
     let _ = std::fs::remove_file(install_dir.join(APP_EXE_NAME));
     let _ = std::fs::remove_file(install_dir.join("config.json"));
     let _ = std::fs::remove_file(install_dir.join("diagnostico_bateria.txt"));
 
-    // If running from Uninstall.exe inside install_dir, schedule delayed folder removal via cmd
     let cur = std::env::current_exe().ok();
+    let uninst_path = install_dir.join("Uninstall.exe");
     let inside_install = cur
         .as_ref()
         .map(|p| p.starts_with(&install_dir))
@@ -941,8 +1239,10 @@ fn perform_uninstall() -> Result<(), String> {
     if inside_install {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
+        // Delete Uninstall.exe and remove folder ONLY if empty (rmdir without /s is 100% safe!)
         let cmd = format!(
-            "ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"{}\"",
+            "ping 127.0.0.1 -n 3 > nul & del /f /q \"{}\" > nul 2>&1 & rmdir \"{}\" > nul 2>&1",
+            uninst_path.to_string_lossy(),
             install_dir.to_string_lossy()
         );
         let _ = std::process::Command::new("cmd.exe")
@@ -950,7 +1250,9 @@ fn perform_uninstall() -> Result<(), String> {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     } else {
-        let _ = std::fs::remove_dir_all(&install_dir);
+        let _ = std::fs::remove_file(&uninst_path);
+        // Only removes the directory if it is now completely empty
+        let _ = std::fs::remove_dir(&install_dir);
     }
 
     Ok(())
@@ -973,6 +1275,7 @@ enum HitZone {
     None,
     CloseBtn,
     MinBtn,
+    BrowseBtn,
     ChkAutostart,
     ChkStartMenu,
     ChkDesktop,
@@ -994,6 +1297,8 @@ struct InstallerState {
     // Computed hit rects
     rc_close: RECT,
     rc_min: RECT,
+    rc_path_box: RECT,
+    rc_browse: RECT,
     rc_chk_auto: RECT,
     rc_chk_start: RECT,
     rc_chk_desk: RECT,
@@ -1006,12 +1311,14 @@ struct InstallerState {
 
 impl InstallerState {
     fn new(photo: Option<EmbeddedBitmap>, dpi: u32) -> Self {
-        let installed = is_already_installed();
+        let dir = initial_install_dir();
+        let installed = is_installed_at(&dir);
         Self {
             photo,
             dpi,
             already_installed: installed,
             opts: InstallOptions {
+                install_dir: dir,
                 autostart: true,
                 start_menu: true,
                 desktop: true,
@@ -1028,6 +1335,8 @@ impl InstallerState {
             rx: None,
             rc_close: unsafe { std::mem::zeroed() },
             rc_min: unsafe { std::mem::zeroed() },
+            rc_path_box: unsafe { std::mem::zeroed() },
+            rc_browse: unsafe { std::mem::zeroed() },
             rc_chk_auto: unsafe { std::mem::zeroed() },
             rc_chk_start: unsafe { std::mem::zeroed() },
             rc_chk_desk: unsafe { std::mem::zeroed() },
@@ -1035,7 +1344,7 @@ impl InstallerState {
             rc_primary: unsafe { std::mem::zeroed() },
             rc_secondary: unsafe { std::mem::zeroed() },
             drag_max_y: 44,
-            hero_right_x: 280,
+            hero_right_x: 312,
         }
     }
 
@@ -1048,6 +1357,9 @@ impl InstallerState {
             return HitZone::MinBtn;
         }
         if self.phase == Phase::Ready || self.phase == Phase::Error {
+            if inside(&self.rc_browse) || inside(&self.rc_path_box) {
+                return HitZone::BrowseBtn;
+            }
             if inside(&self.rc_chk_auto) {
                 return HitZone::ChkAutostart;
             }
@@ -1151,7 +1463,7 @@ fn render_installer(st: &mut InstallerState, w: i32, h: i32) -> Option<Surface> 
         argb(210, 232, 108, 28),
     );
     surf.draw_text(
-        "EDIÇÃO OFICIAL • v2.0",
+        "EDIÇÃO OFICIAL • v2.0.1",
         hp,
         badge_y,
         170.0 * s,
@@ -1333,7 +1645,7 @@ fn render_installer(st: &mut InstallerState, w: i32, h: i32) -> Option<Surface> 
         VAlign::Top,
     );
 
-    // Destination folder readout
+    // Destination folder readout + "Alterar..." folder picker button
     let dir_y = 156.0 * s;
     surf.draw_text(
         "Pasta de instalação:",
@@ -1350,22 +1662,77 @@ fn render_installer(st: &mut InstallerState, w: i32, h: i32) -> Option<Surface> 
     );
     let path_box_y = dir_y + 19.0 * s;
     let path_box_h = 28.0 * s;
-    surf.fill_rounded_rect(rx, path_box_y, rw, path_box_h, 6.0 * s, argb(255, 15, 17, 21));
-    surf.stroke_rounded_rect(rx, path_box_y, rw, path_box_h, 6.0 * s, 1.0 * s, card_border);
-    let dir_display = default_install_dir().to_string_lossy().to_string();
-    surf.draw_text(
-        &dir_display,
-        rx + 10.0 * s,
+    let browse_w = 82.0 * s;
+    let browse_gap = 8.0 * s;
+    let path_box_w = rw - browse_w - browse_gap;
+    let can_edit = st.phase == Phase::Ready || st.phase == Phase::Error;
+    let browse_hover = can_edit && st.hover == HitZone::BrowseBtn;
+
+    surf.fill_rounded_rect(rx, path_box_y, path_box_w, path_box_h, 6.0 * s, argb(255, 15, 17, 21));
+    surf.stroke_rounded_rect(
+        rx,
         path_box_y,
-        rw - 20.0 * s,
+        path_box_w,
+        path_box_h,
+        6.0 * s,
+        1.0 * s,
+        if browse_hover { accent_orange } else { card_border },
+    );
+    let dir_display = st.opts.install_dir.to_string_lossy().to_string();
+    surf.draw_path_text(
+        &dir_display,
+        rx + 9.0 * s,
+        path_box_y,
+        path_box_w - 18.0 * s,
         path_box_h,
         "Segoe UI",
-        9.3 * s,
+        9.2 * s,
+        if can_edit {
+            argb(255, 218, 222, 230)
+        } else {
+            text_muted
+        },
+    );
+    st.rc_path_box = to_rect(rx, path_box_y, path_box_w, path_box_h);
+
+    let bx_btn = rx + path_box_w + browse_gap;
+    let browse_bg = if !can_edit {
+        argb(255, 22, 24, 30)
+    } else if browse_hover {
+        argb(255, 48, 38, 30)
+    } else {
+        card_bg
+    };
+    surf.fill_rounded_rect(bx_btn, path_box_y, browse_w, path_box_h, 6.0 * s, browse_bg);
+    surf.stroke_rounded_rect(
+        bx_btn,
+        path_box_y,
+        browse_w,
+        path_box_h,
+        6.0 * s,
+        1.1 * s,
+        if browse_hover { accent_orange } else { card_border },
+    );
+    surf.draw_text(
+        "Alterar...",
+        bx_btn,
+        path_box_y,
+        browse_w,
+        path_box_h,
+        "Segoe UI Semibold",
+        9.4 * s,
         false,
-        argb(255, 212, 216, 224),
-        HAlign::Left,
+        if !can_edit {
+            text_muted
+        } else if browse_hover {
+            accent_orange_hover
+        } else {
+            text_primary
+        },
+        HAlign::Center,
         VAlign::Center,
     );
+    st.rc_browse = to_rect(bx_btn, path_box_y, browse_w, path_box_h);
 
     // 4 Interactive Checkboxes
     let checks = [
@@ -1719,6 +2086,18 @@ unsafe extern "system" fn installer_wnd_proc(
                     HitZone::MinBtn => {
                         unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
                     }
+                    HitZone::BrowseBtn => {
+                        if let Some(new_dir) = pick_install_folder(hwnd, &st.opts.install_dir) {
+                            st.opts.install_dir = new_dir;
+                            st.already_installed = is_installed_at(&st.opts.install_dir);
+                            st.status_text = if st.already_installed {
+                                "Instalação existente detectada nesta pasta — pronto para atualizar.".into()
+                            } else {
+                                "Pasta de instalação atualizada — pronto para instalar.".into()
+                            };
+                            unsafe { InvalidateRect(hwnd, null(), 0) };
+                        }
+                    }
                     HitZone::ChkAutostart => {
                         st.opts.autostart = !st.opts.autostart;
                         unsafe { InvalidateRect(hwnd, null(), 0) };
@@ -1762,7 +2141,7 @@ unsafe extern "system" fn installer_wnd_proc(
                             )
                         };
                         if ans == IDYES {
-                            match perform_uninstall() {
+                            match perform_uninstall(Some(&st.opts.install_dir)) {
                                 Ok(()) => {
                                     st.phase = Phase::Uninstalled;
                                     st.already_installed = false;
@@ -1829,7 +2208,7 @@ fn main() {
                 ) == IDYES
             };
         if confirmed {
-            let _ = perform_uninstall();
+            let _ = perform_uninstall(None);
             if !silent {
                 unsafe {
                     MessageBoxW(
@@ -1954,5 +2333,17 @@ mod tests {
             let bmp_path = Path::new(&out_dir).join("installer_preview.bmp");
             surf.save_bmp(&bmp_path);
         }
+    }
+
+    #[test]
+    fn test_normalize_picked_install_dir() {
+        let already = PathBuf::from(r"D:\Apps\Havaii Cavalo Gay Taskbar");
+        assert_eq!(normalize_picked_install_dir(already.clone()), already);
+
+        let shared = PathBuf::from(r"C:\Program Files");
+        assert_eq!(
+            normalize_picked_install_dir(shared),
+            PathBuf::from(r"C:\Program Files\Havaii Cavalo Gay Taskbar")
+        );
     }
 }

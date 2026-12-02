@@ -10,8 +10,8 @@ Agora com **detecção dinâmica universal** para **+500 modelos de periféricos
 
 ### Opção 1 — Instalador Oficial *(Recomendado)*
 1. Baixe e execute **`Havaii Cavalo Gay Taskbar Setup.exe`** (disponível em **Releases**).
-2. Escolha as opções desejadas (inicialização automática com o Windows, atalho no Menu Iniciar e Área de Trabalho) e clique em **Instalar Agora**.
-3. O instalador instala o programa em `%LOCALAPPDATA%\Havaii Cavalo Gay Taskbar`, registra a inicialização automática no Windows, cria os atalhos e adiciona o desinstalador em *Configurações → Aplicativos*.
+2. Escolha a **pasta de instalação** clicando em **Alterar...** (padrão: `%LOCALAPPDATA%\Havaii Cavalo Gay Taskbar`), marque as opções desejadas (inicialização automática com o Windows, atalho no Menu Iniciar e Área de Trabalho) e clique em **Instalar Agora**.
+3. O instalador copia o programa para o diretório escolhido, registra a inicialização automática no Windows, cria os atalhos e adiciona o desinstalador em *Configurações → Aplicativos*.
 
 ### Opção 2 — Executável Portátil
 1. Baixe e execute **`Havaii Cavalo Gay Taskbar.exe`** de qualquer pasta.

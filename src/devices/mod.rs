@@ -371,7 +371,7 @@ pub fn build_diagnostic_report(cfg: &AppConfig) -> String {
     let states = poll_all_peripherals(cfg, None);
 
     let mut out = String::new();
-    out.push_str("=== Havaii Cavalo Gay Taskbar v2.0 (Universal) — Diagnóstico ===\r\n\r\n");
+    out.push_str("=== Havaii Cavalo Gay Taskbar v2.0.1 (Universal) — Diagnóstico ===\r\n\r\n");
     out.push_str(&format!(
         "[Periféricos Monitorados ({} detectados)]\r\n",
         states.len()

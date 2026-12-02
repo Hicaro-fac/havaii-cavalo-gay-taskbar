@@ -308,7 +308,7 @@ fn render_popup_surface(d: &mut PopupData, w: i32, h: i32) -> Option<Surface> {
         VAlign::Center,
     );
     surf.draw_text(
-        "v2.0 Universal",
+        "v2.0.1 Universal",
         pad + card_w - 92.0 * scale,
         11.0 * scale,
         92.0 * scale,
